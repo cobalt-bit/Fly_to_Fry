@@ -36,7 +36,7 @@ namespace JumpDemo
         [Header("方式")]
         public JumpMethod method = JumpMethod.Physics;
         [Tooltip("物理演算方式の力積 (ForceMode2D.Impulse)。平均的な沈み具合で現在の方式と同じ高さ(+2.8)になる値")]
-        [Min(0)] public float physicsImpulse = 21.6f;
+        [Min(0)] public float physicsImpulse = 22f;
         public PlayerMoveData moveData;           // 現在のジャンプ設定 (height 2.8 など)
         public PlayerBaseYDataScript baseY;       // 油面の高さ
 
@@ -64,7 +64,7 @@ namespace JumpDemo
         class Row
         {
             public int index; public JumpScenario scenario;
-            public float time, x, y, depth, velX, velY, forceY, apexY, apexX, apexTime;
+            public float time, x, y, depth, velX, velY, forceY, apexY, apexX, apexTime, endX;
         }
 
         Rigidbody2D rb;
@@ -131,6 +131,8 @@ namespace JumpDemo
 
         void LateUpdate()
         {
+            UpdateLabels();
+            HideBubbles();
             if (tracking && curLine != null)
             {
                 curLine.positionCount = ++curPoints;
@@ -260,6 +262,7 @@ namespace JumpDemo
         {
             if (!tracking) return;
             tracking = false;
+            cur.endX = transform.position.x;
             rows.Add(cur);
             AddLabel(cur);
             Debug.Log($"[JumpDemo] #{cur.index} {cur.scenario} depth={cur.depth:F2} vy={cur.velY:F2} apex={cur.apexY - surfaceY:F2}");
@@ -306,6 +309,28 @@ namespace JumpDemo
             }
         }
 
+        // 油の泡(装飾の粒子)は、ソート順を変えてもラベルの文字より手前に描かれて読みにくくなるため、この比較動画では非表示にする。
+        float nextBubbleScan;
+        void HideBubbles()
+        {
+            if (Time.time < nextBubbleScan) return;
+            nextBubbleScan = Time.time + 0.5f;   // 油は前方に先読みして生成されるので、画面に入る前に消せる
+            foreach (var p in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None)) p.enabled = false;
+        }
+
+        // ---------------- 場面ラベル ----------------
+        // 配置の方針: 軌跡は画面の上〜中ほどを通るので、ラベルは軌跡の通らない「油の帯」(画面の下端)に、
+        // そのジャンプの真下(踏み切りと着地の中間)に置く。隣のラベルと重なるときは2段目に回す。
+        // 画面の左端に近づいたラベルは、切れる前に薄くして消す。
+        class LabelItem
+        {
+            public GameObject go; public TextMeshPro tm; public SpriteRenderer plate;
+            public float centerX, halfW, row;
+        }
+        readonly List<LabelItem> labels = new List<LabelItem>();
+        static readonly float[] LabelRows = { -3.75f, -4.45f };   // 油面(-3)からの下向きの段(ワールド座標)
+        const float LabelPlateAlpha = 0.88f, LabelFadeWidth = 0.8f;
+
         void AddLabel(Row r)
         {
             if (labelFont == null) return;
@@ -314,30 +339,52 @@ namespace JumpDemo
             var tm = go.AddComponent<TextMeshPro>();
             tm.font = labelFont;
             tm.text = r.scenario == JumpScenario.Rising ? "浮き上がり中" : r.scenario == JumpScenario.Landing ? "着水直後" : "通常";
-            tm.fontSize = 6f; tm.alignment = TextAlignmentOptions.Center;
+            tm.fontSize = 4f; tm.alignment = TextAlignmentOptions.Center;
             tm.textWrappingMode = TextWrappingModes.NoWrap;
             tm.color = LabelColorOf(r.scenario);
-            tm.sortingOrder = 110;
-            // ラベルの高さ: 軌跡の頂点の少し上。速度制御は全部の頂点が同じ高さなので、場面ごとに段を分けて重ならないようにする
-            float topLimit = viewCamera != null ? viewCamera.transform.position.y + viewCamera.orthographicSize - 2.4f : 1000;
-            float h = Mathf.Max(r.apexY - surfaceY, moveData.jump.height);
-            float row = r.scenario == JumpScenario.Rising ? 1.3f : r.scenario == JumpScenario.Landing ? 2.6f : 0f;
-            float y = surfaceY + h + 0.9f + row;
-            if (r.scenario == JumpScenario.Landing && r.apexY - surfaceY < 1.5f) y = surfaceY + 1.7f;   // ほとんど跳ばない場面は低い位置に出す
-            y = Mathf.Min(y, topLimit);
-            go.transform.position = new Vector3(r.apexX, y, 0);
-
-            // 文字の下に半透明の暗い板を敷いて、背景の絵の上でも読めるようにする(縁取りではない)
+            tm.sortingOrder = 1000;   // 油の泡より手前
             tm.ForceMeshUpdate();
             var b = tm.textBounds;
+            float w = b.size.x + 0.5f, h = b.size.y + 0.25f;
+            float cx = (r.x + r.endX) * 0.5f;
+
+            // 隣のラベルと重ならない段を選ぶ(どれも重なるときは、いちばん余裕のある段)
+            int bestRow = 0; float bestClear = float.NegativeInfinity;
+            for (int i = 0; i < LabelRows.Length; i++)
+            {
+                float clear = float.PositiveInfinity;
+                foreach (var l in labels)
+                    if (Mathf.Approximately(l.row, LabelRows[i]))
+                        clear = Mathf.Min(clear, Mathf.Abs(l.centerX - cx) - (l.halfW + w * 0.5f));
+                if (clear > bestClear) { bestClear = clear; bestRow = i; }
+                if (clear > 0.15f) { bestRow = i; break; }
+            }
+            go.transform.position = new Vector3(cx, LabelRows[bestRow], 0);
+
+            // 文字の下に半透明の暗い板を敷いて、背景の絵の上でも読めるようにする(縁取りではない)
             var plate = new GameObject("Plate");
             plate.transform.SetParent(go.transform, false);
             plate.transform.localPosition = b.center;
-            plate.transform.localScale = new Vector3(b.size.x + 0.7f, b.size.y + 0.4f, 1f);
+            plate.transform.localScale = new Vector3(w, h, 1f);
             var sr = plate.AddComponent<SpriteRenderer>();
             sr.sprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, Texture2D.whiteTexture.width, Texture2D.whiteTexture.height), new Vector2(0.5f, 0.5f), Texture2D.whiteTexture.width);
-            sr.color = new Color(0f, 0f, 0f, 0.72f);
-            sr.sortingOrder = 95;   // 破線(90)より前、軌跡(100)より後ろ
+            sr.color = new Color(0f, 0f, 0f, LabelPlateAlpha);
+            sr.sortingOrder = 990;   // 油の泡より手前(ラベルは軌跡の通らない油の帯にあるので、軌跡とは重ならない)
+            labels.Add(new LabelItem { go = go, tm = tm, plate = sr, centerX = cx, halfW = w * 0.5f, row = LabelRows[bestRow] });
+        }
+
+        void UpdateLabels()
+        {
+            if (viewCamera == null || labels.Count == 0) return;
+            float viewLeft = viewCamera.transform.position.x - viewCamera.orthographicSize * JumpDemoCamera.ViewAspect;
+            for (int i = labels.Count - 1; i >= 0; i--)
+            {
+                var l = labels[i];
+                float a = Mathf.Clamp01((l.centerX - l.halfW - viewLeft) / LabelFadeWidth);   // 左端から LabelFadeWidth の間で薄くする
+                if (a <= 0f) { Destroy(l.go); labels.RemoveAt(i); continue; }
+                var c = l.tm.color; c.a = a; l.tm.color = c;
+                l.plate.color = new Color(0f, 0f, 0f, LabelPlateAlpha * a);
+            }
         }
 
         // ---------------- CSV ----------------
@@ -349,12 +396,12 @@ namespace JumpDemo
             csvPath = Path.Combine(dir, $"demo_{method}.csv");
             var ci = CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
-            sb.AppendLine("method,jump_index,scenario,time_s,takeoff_x,takeoff_y,depth_at_takeoff,vel_x,vel_y,force_y,apex_y,apex_height");
+            sb.AppendLine("method,jump_index,scenario,time_s,takeoff_x,takeoff_y,depth_at_takeoff,vel_x,vel_y,force_y,apex_y,apex_height,physics_hz");
             foreach (var r in rows)
                 sb.AppendLine(string.Join(",", method, r.index, r.scenario,
                     r.time.ToString("F2", ci), r.x.ToString("F3", ci), r.y.ToString("F3", ci), r.depth.ToString("F3", ci),
                     r.velX.ToString("F3", ci), r.velY.ToString("F3", ci), r.forceY.ToString("F2", ci),
-                    r.apexY.ToString("F3", ci), (r.apexY - surfaceY).ToString("F3", ci)));
+                    r.apexY.ToString("F3", ci), (r.apexY - surfaceY).ToString("F3", ci), (1f / Time.fixedDeltaTime).ToString("F0", ci)));
             File.WriteAllText(csvPath, sb.ToString(), new UTF8Encoding(false));
         }
 

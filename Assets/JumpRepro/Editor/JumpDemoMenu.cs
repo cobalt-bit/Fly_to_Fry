@@ -24,6 +24,9 @@ namespace JumpDemo.EditorTools
     {
         const string ScenePath = "Assets/JumpRepro/Scenes/JumpDemoScene.unity";
         const int VideoW = 960, VideoH = 1080;      // 2本を左右に並べると 1920x1080 になる
+        // 画面の範囲(ワールド座標): 下端 -4.9 / 上端 5.9。台所の絵の上端が約 4.6 なので、上の黒い帯は約 1.3 だけ(方式名の表示用)。
+        // 物理演算の一番高いジャンプ(頂点 約 +2.5)とラベルがすべて収まる。
+        const float ViewSize = 5.4f, ViewCenterY = 0.5f;
         // 出力は30fps(録画した60fpsの画像を1つおきに使う)。60fpsだと1フレームあたりのビットが足りず、映像が荒れて残像が出る
         const int OutFps = 30, FrameStep = 2;
         const string KeepFramesKey = "JumpDemo.KeepFrames";
@@ -44,10 +47,10 @@ namespace JumpDemo.EditorTools
             // カメラ (縦長 960x1080 で録画。縦 14 ユニットぶん見える)
             var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
             var cam = camGo.AddComponent<Camera>();
-            cam.orthographic = true; cam.orthographicSize = 7f;
+            cam.orthographic = true; cam.orthographicSize = ViewSize;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.12f, 0.1f, 0.1f, 1f);
-            camGo.transform.position = new Vector3(0, 2f, -10f);
+            camGo.transform.position = new Vector3(0, ViewCenterY, -10f);
             var camData = camGo.AddComponent<UniversalAdditionalCameraData>();
             camData.renderPostProcessing = true;
             camData.antialiasing = AntialiasingMode.None;
@@ -94,17 +97,18 @@ namespace JumpDemo.EditorTools
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/Fonts/TanukiMagic SDF.asset");
             var bannerGo = new GameObject("MethodBanner");
             bannerGo.transform.SetParent(camGo.transform, false);
-            bannerGo.transform.localPosition = new Vector3(0, 7f - 1.1f, 10f);
+            bannerGo.transform.localPosition = new Vector3(0, ViewSize - 0.65f, 10f);
             var banner = bannerGo.AddComponent<TextMeshPro>();
-            banner.font = font; banner.fontSize = 6.2f; banner.alignment = TextAlignmentOptions.Center;
+            banner.font = font; banner.fontSize = 5f; banner.alignment = TextAlignmentOptions.Center;
             banner.textWrappingMode = TextWrappingModes.NoWrap;
-            banner.rectTransform.sizeDelta = new Vector2(12f, 1.6f);
+            banner.rectTransform.sizeDelta = new Vector2(9f, 1.2f);
             banner.sortingOrder = 200;
             banner.text = "物理演算（旧方式の再現）";
 
             // カメラ追従と実験スクリプト
             var follow = camGo.AddComponent<JumpDemoCamera>();
             follow.target = player.transform;
+            follow.fixedY = ViewCenterY;
             var runner = player.AddComponent<JumpDemoRunner>();
             runner.moveData = AssetDatabase.LoadAssetAtPath<PlayerMoveData>("Assets/ScriptableObjects/Player/None-head Fried Shrimp Data.asset");
             runner.baseY = AssetDatabase.LoadAssetAtPath<PlayerBaseYDataScript>("Assets/ScriptableObjects/Player/PlayerBaseYData.asset");

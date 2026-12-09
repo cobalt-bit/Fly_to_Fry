@@ -73,3 +73,6 @@ crashlytics-build.properties
 # Temporary auto-generated Android Assets
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
+
+# 旧ジャンプ不具合の再現の出力(動画・データ・資料)。ルート直下の JumpRepro/ だけを無視する(Assets/JumpRepro は対象外)
+/JumpRepro/
